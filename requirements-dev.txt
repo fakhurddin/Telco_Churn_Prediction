@@ -1,0 +1,4 @@
+# Everything needed to re-run the full pipeline (cleaning, charts, training)
+-r requirements.txt
+matplotlib==3.11.2
+seaborn==0.13.2

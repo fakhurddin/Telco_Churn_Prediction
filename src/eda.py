@@ -228,7 +228,7 @@ def chart_03_tenure(df: pd.DataFrame) -> None:
     retained_tenure = df[df["Churn"] == 0]["tenure"]
     bp = ax2.boxplot(
         [retained_tenure, churned_tenure],
-        labels=["Retained", "Churned"],
+        tick_labels=["Retained", "Churned"],
         patch_artist=True,
         medianprops={"color": "white", "linewidth": 2.5},
         whiskerprops={"linewidth": 1.2},
@@ -541,7 +541,7 @@ def run_eda() -> None:
 
     print("\n" + "=" * 60)
     print(f"  All 8 files saved to  '{PLOT_DIR}/'")
-    print("  Phase 3 complete.  Run next:  python src/feature_engineering.py")
+    print("  Phase 3 complete.  Run next:  python src/train_model.py")
     print("=" * 60 + "\n")
 
 

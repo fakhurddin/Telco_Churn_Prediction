@@ -1,0 +1,27 @@
+{
+  "model_name": "Gradient Boosting",
+  "params": {
+    "learning_rate": 0.03,
+    "max_depth": 3,
+    "max_iter": 200
+  },
+  "threshold": 0.27,
+  "target_recall": 0.8,
+  "train_rows": 5625,
+  "test_rows": 1407,
+  "churn_rate": 0.26578498293515357,
+  "cv_auc": {
+    "Logistic Regression": 0.8446,
+    "Random Forest": 0.8469,
+    "Gradient Boosting": 0.8502
+  },
+  "test": {
+    "accuracy": 0.7306,
+    "precision": 0.4959,
+    "recall": 0.8102,
+    "f1": 0.6152,
+    "roc_auc": 0.8417,
+    "pr_auc": 0.6558,
+    "brier": 0.1372
+  }
+}
