@@ -84,6 +84,7 @@ To rebuild everything from the raw data (cleaning, charts, training):
 ```bash
 pip install -r requirements-dev.txt
 python run_pipeline.py          # add --no-eda to skip charts, --app to launch the app after
+pytest                          # run the tests
 ```
 
 ## Project structure
@@ -97,6 +98,8 @@ src/
   eda.py                Exploratory charts -> data/eda_plots/
   train_model.py        Compare, tune, pick threshold, evaluate, save
   predict.py            Load the model, score and explain customers
+tests/
+  test_predict.py       Checks scoring, risk levels, explanations and input errors
 models/
   churn_model.joblib    Trained pipeline + threshold + metrics
   metrics.json          The numbers above, machine-readable

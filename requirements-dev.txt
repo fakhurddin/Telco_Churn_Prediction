@@ -1,3 +1,4 @@
-# Also needed to rebuild the data, charts and model:  python run_pipeline.py
+# Also needed to rebuild the data, charts and model (python run_pipeline.py) and to run the tests (pytest)
 -r requirements.txt
 matplotlib==3.11.2
+pytest==9.1.1
