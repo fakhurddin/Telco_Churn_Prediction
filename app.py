@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
-from config import AMBER, BLUE, CATEGORICAL_COLS, FEATURES, GREEN, MUTED, PLOT_DIR, RAW_PATH, RED, TARGET  # noqa: E402
+from config import AMBER, BLUE, CATEGORICAL_COLS, FEATURES, GREEN, LABELS, MUTED, PLOT_DIR, RAW_PATH, RED, TARGET  # noqa: E402
 from predict import load_model, predict_batch, predict_one  # noqa: E402
 
 REPO_URL = "https://github.com/fakhurddin/Telco_Churn_Prediction"
@@ -111,14 +111,30 @@ st.markdown(f"""
       box-shadow: 0 1px 2px rgba(15,23,42,.06), 0 4px 14px rgba(15,23,42,.10); }}
   [data-testid="stTab"][data-focus-visible="true"] {{ outline: 2px solid {BLUE}; outline-offset: 2px; }}
   [data-testid="stTabs"] .react-aria-SelectionIndicator {{ display: none; }}
+  [class*="st-key-card"] h4 {{ font-size: 1.15rem; }}
+  [class*="st-key-card"] h5 {{ font-size: 1.05rem; }}
+  .mbar {{ display: none; }}
   @media (max-width: 700px) {{
+    .mbar {{ display: flex; position: fixed; left: .75rem; right: .75rem; bottom: .75rem; z-index: 50;
+             justify-content: space-between; align-items: center; gap: .5rem; padding: .8rem 1rem; border-radius: 999px;
+             background: #FFFFFF; border: 1px solid #E2E8F0; color: #0F172A !important; text-decoration: none !important;
+             box-shadow: 0 8px 24px rgba(15,23,42,.16); font-size: .92rem; }}
+    .mbar__go {{ color: {BLUE}; font-weight: 600; white-space: nowrap; }}
+    #result {{ scroll-margin-top: 5rem; }}
+    [data-testid="stMetricLabel"] * {{ white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }}
+    [data-testid="stHorizontalBlock"]:has([data-testid="stMetric"]) {{ flex-flow: row wrap !important; gap: .6rem !important; }}
+    [data-testid="stHorizontalBlock"]:has([data-testid="stMetric"]) > [data-testid="stColumn"] {{
+        flex: 1 1 calc(50% - .3rem) !important; min-width: calc(50% - .3rem) !important; width: auto !important; }}
+    [data-testid="stMetricValue"] {{ font-size: 1.75rem; }}
+    .step {{ padding: .65rem .85rem; align-items: center; }}
+    .step span:not(.num) {{ display: none; }}
     [data-testid="stTabs"] [role="tablist"] {{ border-radius: 22px; gap: .25rem; padding: .3rem; }}
     [data-testid="stTab"] {{ border-radius: 18px; padding: .5rem .35rem; min-height: 56px; }}
     [data-testid="stTab"] p {{ font-size: .86rem; line-height: 1.25; }}
     [data-testid="stTab"] p span {{ display: block !important; margin: 0 auto .15rem; }}
     .steps {{ grid-template-columns: 1fr; }}
     .big {{ font-size: 2.8rem; }}
-    .block-container {{ padding: 1.4rem 1rem 2.5rem; }}
+    .block-container {{ padding: 1.4rem 1rem 6rem; }}  /* room for the result bar */
   }}
 </style>
 """, unsafe_allow_html=True)
@@ -137,6 +153,16 @@ def steps_html(items):
 
 def load_example(name):
     st.session_state.update(EXAMPLES[name])
+
+
+def current_example():
+    """Name of the example the form still matches exactly, if any."""
+    s = st.session_state
+    for name, values in EXAMPLES.items():
+        if all(sorted(s.get(k) or []) == sorted(v) if isinstance(v, list) else s.get(k) == v
+               for k, v in values.items()):
+            return name
+    return None
 
 
 def customer_from_state():
@@ -239,11 +265,13 @@ with tab1:
         ("Use the next step", "Suggested offers target the details that raise the risk."),
     ]), unsafe_allow_html=True)
 
+    active = current_example()
     st.markdown("<span class='eyebrow'>Try an example customer</span>", unsafe_allow_html=True)
     ex = st.container(horizontal=True, gap="small")
     for name, icon in [("High risk", ":material/trending_up:"), ("Medium risk", ":material/trending_flat:"),
                        ("Low risk", ":material/trending_down:")]:
-        ex.button(name, icon=icon, on_click=load_example, args=(name,))
+        ex.button(name, icon=icon, on_click=load_example, args=(name,),
+                  type="primary" if name == active else "secondary")
     st.write("")
 
     left, right = st.columns([1.1, 1], gap="large")
@@ -254,7 +282,7 @@ with tab1:
                                  help="Longer contracts usually mean lower churn.")
             st.selectbox("Payment method", PAYMENTS, key="PaymentMethod")
             st.toggle("Paperless billing (bills sent online)", key="PaperlessBilling")
-            st.slider("Tenure: months with the company", 1, 72, key="tenure",
+            st.slider("Tenure: months with the company", 1, 72, key="tenure", format="%d months",
                       help="New customers leave much more often than long-standing ones.")
 
         with st.container(border=True, key="card_services"):
@@ -265,6 +293,8 @@ with tab1:
             st.pills("Add-ons", list(ADDONS), selection_mode="multi", key="addons", disabled=no_net,
                      help="Click to switch an add-on on or off." if not no_net else
                      "Add-ons need internet service.")
+            if no_net:
+                st.caption(":material/info: Add-ons need internet service, so they are not counted.")
             p1, p2 = st.columns(2)
             p1.toggle("Phone service", key="PhoneService")
             p2.toggle("Multiple lines", key="MultipleLines", disabled=not st.session_state.PhoneService)
@@ -277,7 +307,7 @@ with tab1:
     result = predict_one(customer_from_state())
     with right:
         with st.container(border=True, key="card_result"):
-            st.markdown(f"<div style='padding-bottom:.3rem'>{result_card(result, S['churn_rate'])}</div>",
+            st.markdown(f"<div id='result' style='padding-bottom:.3rem'>{result_card(result, S['churn_rate'])}</div>",
                         unsafe_allow_html=True)
 
         with st.container(border=True, key="card_drivers"):
@@ -290,6 +320,12 @@ with tab1:
             st.markdown("".join(
                 f"<div class='action'><span class='num'>{i}</span><span>{a}</span></div>"
                 for i, a in enumerate(result["actions"], 1)), unsafe_allow_html=True)
+
+    # Phones only: a bar at the bottom shows the result and jumps to it
+    risk = RISK[result["risk"]]
+    st.markdown(f"<a class='mbar' href='#result'><span>Churn chance <b style='color:{risk['color']}'>"
+                f"{result['probability']:.0%}</b> · {risk['text']}</span><span class='mbar__go'>See result ↓</span></a>",
+                unsafe_allow_html=True)
 
 # ── tab 2: a whole list ────────────────────────────────────────────────────────
 with tab2:
@@ -339,7 +375,7 @@ with tab2:
             else:
                 counts = scored["risk"].value_counts()
                 flagged = counts.get("High", 0) + counts.get("Medium", 0)
-                st.write("")
+                st.markdown("#### :material/fact_check: Results")
                 r1, r2, r3 = st.columns(3)
                 r1.metric("Customers scored", f"{len(scored):,}", border=True, height="stretch")
                 r2.metric("Flagged for retention", f"{flagged:,}", f"{flagged / len(scored):.0%} of the list",
@@ -348,7 +384,8 @@ with tab2:
                 r3.metric("High risk", f"{counts.get('High', 0):,}", border=True, height="stretch",
                           help="Churn chance of 50% or more.")
 
-                show = st.segmented_control("Show", ["All", "High", "Medium", "Low"], default="All", required=True)
+                show = st.segmented_control("Show risk level", ["All", "High", "Medium", "Low"], default="All",
+                                            required=True)
                 view = scored if show == "All" else scored[scored["risk"] == show]
                 styled = view.style.map(
                     lambda v: f"color:{RISK[v]['color']};background-color:{RISK[v]['bg']};font-weight:600"
@@ -358,6 +395,8 @@ with tab2:
                         "Churn chance", format="percent", min_value=0.0, max_value=1.0),
                     "risk": st.column_config.TextColumn("Risk"),
                     "main_reason": st.column_config.TextColumn("Main reason", help="The detail that raises the risk most."),
+                    "customerID": st.column_config.TextColumn("Customer ID"),
+                    **{c: LABELS[c] for c in FEATURES},
                 })
                 st.download_button("Download the scored list", scored.to_csv(index=False).encode(),
                                    "scored_customers.csv", "text/csv", icon=":material/download:", type="primary")
