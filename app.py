@@ -417,5 +417,5 @@ with tab3:
             "- The explanations show what the model relies on, not proven causes.")
 
 st.divider()
-st.caption(f"Built with Python, pandas, scikit-learn, Altair and Streamlit · Data: IBM Telco Customer Churn · "
+st.caption(f"Built with Python, pandas, scikit-learn and Streamlit · Data: IBM Telco Customer Churn · "
            f"[Code on GitHub]({REPO_URL})")
