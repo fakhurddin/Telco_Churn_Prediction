@@ -1,7 +1,5 @@
 """
-train_model.py
-==============
-Train, compare and save the churn model.
+Step 3: train, compare and save the churn model.
 
 Method (kept deliberately simple and leak-free):
   1. Load the cleaned data and hold out a stratified 20% test set.
@@ -20,84 +18,42 @@ Method (kept deliberately simple and leak-free):
      once on the test set, and saved as one file with its threshold,
      metrics and what the app needs to explain predictions.
 
-Run from the project root:
-    python src/train_model.py
+Run from anywhere:  python src/train_model.py
 """
 
 import json
 import os
 import sys
-import warnings
 
 import joblib
 import numpy as np
 import pandas as pd
-
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-
+from matplotlib.colors import LinearSegmentedColormap
 from sklearn.calibration import CalibratedClassifierCV, calibration_curve
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score, average_precision_score, brier_score_loss, confusion_matrix,
     f1_score, precision_recall_curve, precision_score, recall_score,
     roc_auc_score, roc_curve,
 )
-from sklearn.model_selection import (
-    GridSearchCV, StratifiedKFold, cross_val_predict, train_test_split,
-)
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_predict, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-warnings.filterwarnings("ignore")
+from config import (BLUE, CATEGORICAL_COLS, CLEAN_PATH, FEATURES, GREEN, GREY, INK, LABELS, METRICS_PATH,
+                    MODEL_PATH, NUMERIC_COLS, PLOT_DIR, RED, ROOT, TARGET, chart_style, save_chart)
 
-# ── settings ────────────────────────────────────────────────────────────────
-CLEAN_PATH = os.path.join("data", "telco_churn_clean.csv")
-MODELS_DIR = "models"
-MODEL_PATH = os.path.join(MODELS_DIR, "churn_model.joblib")
-METRICS_PATH = os.path.join(MODELS_DIR, "metrics.json")
-PLOT_DIR = os.path.join("data", "model_plots")
+plt = chart_style()
 
 RANDOM_STATE = 42
 TEST_SIZE = 0.20
 CV_FOLDS = 5
 TARGET_RECALL = 0.80          # business goal: catch 8 in 10 customers who leave
 BACKGROUND_N = 100            # typical customers used to explain a prediction
-
-# MonthlyCharges and TotalCharges are left out on purpose: the monthly bill is almost
-# fully set by the services chosen, and TotalCharges ~= tenure x MonthlyCharges.
-# Keeping them added no accuracy (CV ROC-AUC 0.846 vs 0.845) but made the
-# explanations contradict each other (e.g. "higher bill lowers churn").
-NUMERIC_COLS = ["tenure", "SeniorCitizen"]
-CATEGORICAL_COLS = [
-    "gender", "Partner", "Dependents", "PhoneService", "MultipleLines",
-    "InternetService", "OnlineSecurity", "OnlineBackup", "DeviceProtection",
-    "TechSupport", "StreamingTV", "StreamingMovies", "Contract",
-    "PaperlessBilling", "PaymentMethod",
-]
-TARGET_COL = "Churn"
-LABELS = {
-    "tenure": "Tenure", "SeniorCitizen": "Senior citizen", "gender": "Gender", "Partner": "Partner",
-    "Dependents": "Dependents", "PhoneService": "Phone service", "MultipleLines": "Multiple lines",
-    "InternetService": "Internet service", "OnlineSecurity": "Online security", "OnlineBackup": "Online backup",
-    "DeviceProtection": "Device protection", "TechSupport": "Tech support", "StreamingTV": "Streaming TV",
-    "StreamingMovies": "Streaming movies", "Contract": "Contract", "PaperlessBilling": "Paperless billing",
-    "PaymentMethod": "Payment method",
-}
-
-# chart style
-BG, INK, MUTED = "#FFFFFF", "#1F2937", "#6B7280"
-RED, BLUE, GREEN, AMBER, GREY = "#E5484D", "#3B82F6", "#16A34A", "#D97706", "#9CA3AF"
-plt.rcParams.update({
-    "figure.facecolor": BG, "axes.facecolor": BG, "axes.edgecolor": "#D1D5DB",
-    "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED,
-    "axes.spines.top": False, "axes.spines.right": False,
-    "axes.grid": True, "grid.color": "#EEF0F3", "grid.linewidth": 0.8,
-    "font.size": 10,
-})
+CHART_SIZE = (7, 4.4)         # same size for the four test-set charts, so they look alike side by side
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -160,20 +116,16 @@ def pick_threshold(y_true, prob, target_recall):
 
 
 def save(fig, name):
-    os.makedirs(PLOT_DIR, exist_ok=True)
-    path = os.path.join(PLOT_DIR, name)
-    fig.savefig(path, dpi=150, bbox_inches="tight", facecolor=BG)
-    plt.close(fig)
-    print(f"    saved {path}")
+    save_chart(plt, fig, PLOT_DIR, name)
 
 
 # ── main steps ──────────────────────────────────────────────────────────────
 def load():
     if not os.path.exists(CLEAN_PATH):
-        sys.exit(f"'{CLEAN_PATH}' not found. Run  python src/data_cleaning.py  first.")
+        sys.exit("Cleaned data not found. Run  python src/data_cleaning.py  first.")
     df = pd.read_csv(CLEAN_PATH)
-    X = df[NUMERIC_COLS + CATEGORICAL_COLS].copy()
-    y = df[TARGET_COL].astype(int).copy()
+    X = df[FEATURES]
+    y = df[TARGET].astype(int)
     X_tr, X_te, y_tr, y_te = train_test_split(
         X, y, test_size=TEST_SIZE, stratify=y, random_state=RANDOM_STATE)
     print(f"[1] {len(df):,} customers, churn rate {y.mean():.1%}")
@@ -228,17 +180,16 @@ def finalize(results, best, X_tr, y_tr):
     return est, threshold
 
 
-def explain_info(model, X_tr):
-    """What the app needs to explain one prediction, for any model.
+def explain_background(X_tr):
+    """Typical customers the app compares against to explain a prediction.
 
-    For each input we swap the customer's value for the values of BACKGROUND_N
-    typical training customers and measure how much the churn probability moves.
-    Positive = this value raises the risk compared with a typical customer.
+    For each input, the app swaps the customer's value for these customers' values and measures
+    how much the churn chance moves. Positive = this value raises the risk.
     """
-    return {"kind": "swap", "background": X_tr.sample(BACKGROUND_N, random_state=RANDOM_STATE).reset_index(drop=True)}
+    return X_tr.sample(BACKGROUND_N, random_state=RANDOM_STATE).reset_index(drop=True)
 
 
-def plots(results, best, model, threshold, X_te, y_te, info):
+def plots(results, best, model, threshold, X_te, y_te):
     print("\n[5] Charts")
     names = list(results)
     aucs = [results[n]["cv_auc"] for n in names]
@@ -250,57 +201,58 @@ def plots(results, best, model, threshold, X_te, y_te, info):
         ax.text(v + stds[i] + 0.003, i, f"{v:.3f}", va="center", color=INK, fontsize=9)
     ax.set_xlim(0.78, 0.88)
     ax.set_xlabel("Cross-validated ROC-AUC (train set)")
-    ax.set_title("Model comparison", loc="left", fontweight="bold", color=INK)
+    ax.set_title("Model comparison")
     ax.invert_yaxis()
     save(fig, "01_model_comparison.png")
 
     prob = model.predict_proba(X_te)[:, 1]
     pred = (prob >= threshold).astype(int)
     cm = confusion_matrix(y_te, pred)
-    fig, ax = plt.subplots(figsize=(4.6, 3.8))
-    ax.imshow(cm, cmap="Blues")
+    fig, ax = plt.subplots(figsize=CHART_SIZE)
+    ax.imshow(cm, cmap=LinearSegmentedColormap.from_list("soft_blue", ["#EFF6FF", BLUE]), aspect="auto")
     ax.grid(False)
     labels = [["Stayed, not flagged", "Stayed, flagged"], ["Left, missed", "Left, caught"]]
     for i in range(2):
         for j in range(2):
             ax.text(j, i, f"{cm[i, j]}\n{labels[i][j]}", ha="center", va="center",
-                    color="white" if cm[i, j] > cm.max() / 2 else INK, fontsize=9)
+                    color="white" if cm[i, j] > cm.max() / 2 else INK)
     ax.set_xticks([0, 1], ["Not flagged", "Flagged"])
     ax.set_yticks([0, 1], ["Stayed", "Left"])
-    ax.set_title(f"Test set at threshold {threshold:.2f}", loc="left", fontweight="bold", color=INK)
+    ax.set_title(f"Test set at threshold {threshold:.2f}")
     save(fig, "02_confusion_matrix.png")
 
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(9, 3.6))
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=CHART_SIZE)
     fpr, tpr, _ = roc_curve(y_te, prob)
     a1.plot(fpr, tpr, color=BLUE, lw=2, label=f"AUC {roc_auc_score(y_te, prob):.3f}")
     a1.plot([0, 1], [0, 1], "--", color=GREY, lw=1)
-    a1.set_xlabel("False positive rate"); a1.set_ylabel("True positive rate")
-    a1.set_title("ROC curve (test)", loc="left", fontweight="bold", color=INK); a1.legend(loc="lower right")
+    a1.set(xlabel="False positive rate", ylabel="True positive rate")
+    a1.set_title("ROC curve")
+    a1.legend(loc="lower right")
     p, r, _ = precision_recall_curve(y_te, prob)
     a2.plot(r, p, color=RED, lw=2, label=f"AP {average_precision_score(y_te, prob):.3f}")
     a2.axhline(y_te.mean(), ls="--", color=GREY, lw=1, label=f"Base rate {y_te.mean():.2f}")
-    a2.set_xlabel("Recall"); a2.set_ylabel("Precision")
-    a2.set_title("Precision-recall (test)", loc="left", fontweight="bold", color=INK); a2.legend(loc="upper right")
+    a2.set(xlabel="Recall", ylabel="Precision")
+    a2.set_title("Precision-recall")
+    a2.legend(loc="upper right")
     fig.tight_layout()
     save(fig, "03_roc_pr_curves.png")
 
     frac, mean_pred = calibration_curve(y_te, prob, n_bins=10, strategy="quantile")
-    fig, ax = plt.subplots(figsize=(4.6, 3.8))
+    fig, ax = plt.subplots(figsize=CHART_SIZE)
     ax.plot([0, 1], [0, 1], "--", color=GREY, lw=1, label="Perfect")
     ax.plot(mean_pred, frac, "o-", color=GREEN, lw=2, label="Model")
-    ax.set_xlabel("Predicted probability"); ax.set_ylabel("Actual churn rate")
-    ax.set_title("Calibration (test)", loc="left", fontweight="bold", color=INK); ax.legend()
+    ax.set(xlabel="Predicted probability", ylabel="Actual churn rate")
+    ax.set_title("Calibration on the test set")
+    ax.legend()
     save(fig, "04_calibration.png")
 
-    from sklearn.inspection import permutation_importance
     imp = permutation_importance(model, X_te, y_te, scoring="roc_auc", n_repeats=10,
                                  random_state=RANDOM_STATE, n_jobs=-1)
     s = pd.Series(imp.importances_mean, index=X_te.columns).sort_values().tail(10)
-    nice = {c: LABELS.get(c, c) for c in s.index}
-    fig, ax = plt.subplots(figsize=(7, 4.2))
-    ax.barh([nice[c] for c in s.index], s.values, color=BLUE, height=0.6)
+    fig, ax = plt.subplots(figsize=CHART_SIZE)
+    ax.barh([LABELS[c] for c in s.index], s.values, color=BLUE, height=0.6)
     ax.set_xlabel("Drop in ROC-AUC when the factor is shuffled (test set)")
-    ax.set_title("Which factors matter most", loc="left", fontweight="bold", color=INK)
+    ax.set_title("Which factors matter most")
     save(fig, "05_top_drivers.png")
 
 
@@ -315,10 +267,9 @@ def main():
     for k, v in test.items():
         print(f"    {k:<10} {v:.4f}")
 
-    info = explain_info(model, X_tr)
-    plots(results, best, model, threshold, X_te, y_te, info)
+    plots(results, best, model, threshold, X_te, y_te)
 
-    os.makedirs(MODELS_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
     summary = {
         "model_name": best,
         "params": {k.replace("model__", ""): v for k, v in results[best]["params"].items()},
@@ -330,11 +281,12 @@ def main():
         "test": {k: round(float(v), 4) for k, v in test.items()},
     }
     joblib.dump({"pipeline": model, "threshold": threshold, "summary": summary,
-                 "explain": info, "numeric_cols": NUMERIC_COLS,
+                 "background": explain_background(X_tr), "numeric_cols": NUMERIC_COLS,
                  "categorical_cols": CATEGORICAL_COLS}, MODEL_PATH, compress=3)
     with open(METRICS_PATH, "w") as f:
         json.dump(summary, f, indent=2)
-    print(f"\n[6] Saved {MODEL_PATH} ({os.path.getsize(MODEL_PATH) / 1024:.0f} KB) and {METRICS_PATH}")
+    print(f"\n[6] Saved {os.path.relpath(MODEL_PATH, ROOT)} ({os.path.getsize(MODEL_PATH) / 1024:.0f} KB) "
+          f"and {os.path.relpath(METRICS_PATH, ROOT)}")
 
 
 if __name__ == "__main__":

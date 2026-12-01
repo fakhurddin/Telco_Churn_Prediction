@@ -1,13 +1,9 @@
 """
-predict.py
-==========
-Load the trained churn model once and score customers.
+Score customers with the saved model and explain each result.
 
     from predict import predict_one, predict_batch
-    result = predict_one({...customer fields...})
 
-Run a quick self-test from the project root:
-    python src/predict.py
+Quick self-test from anywhere:  python src/predict.py
 """
 
 import os
@@ -17,25 +13,10 @@ import joblib
 import numpy as np
 import pandas as pd
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODEL_PATH = os.path.join(ROOT, "models", "churn_model.joblib")
+from config import CATEGORICAL_COLS, FEATURES, LABELS, MODEL_PATH
 
-LABELS = {
-    "tenure": "Tenure", "SeniorCitizen": "Senior citizen", "gender": "Gender", "Partner": "Partner",
-    "Dependents": "Dependents", "PhoneService": "Phone service", "MultipleLines": "Multiple lines",
-    "InternetService": "Internet service", "OnlineSecurity": "Online security", "OnlineBackup": "Online backup",
-    "DeviceProtection": "Device protection", "TechSupport": "Tech support", "StreamingTV": "Streaming TV",
-    "StreamingMovies": "Streaming movies", "Contract": "Contract", "PaperlessBilling": "Paperless billing",
-    "PaymentMethod": "Payment method",
-}
-
-RISK_STYLE = {
-    "Low": {"color": "#16A34A", "text": "Low risk"},
-    "Medium": {"color": "#D97706", "text": "Medium risk"},
-    "High": {"color": "#E5484D", "text": "High risk"},
-}
-
-# (feature, value or None for "any") -> retention action, used only for at-risk customers
+# Each retention action is tied to an input value that raises the risk.
+# (input, value that triggers it or None for "any value", action)
 ACTIONS = [
     ("Contract", "Month-to-month", "Offer a discounted 1- or 2-year contract."),
     ("tenure", None, "New customer: plan an onboarding check-in during the first 3 months."),
@@ -52,97 +33,98 @@ ACTIONS = [
     ("StreamingMovies", "Yes", "Review whether the streaming bundle still feels good value."),
     ("PaperlessBilling", "Yes", "Send a clear monthly summary of usage and savings."),
 ]
+NEW_CUSTOMER_MONTHS = 12   # the onboarding action only applies to customers this new
+MAX_ACTIONS = 4
 
 
 @lru_cache(maxsize=1)
 def load_model():
     if not os.path.exists(MODEL_PATH):
-        raise FileNotFoundError(
-            f"{MODEL_PATH} not found. Run: python src/data_cleaning.py && python src/train_model.py")
+        raise FileNotFoundError("Model not found. Run  python run_pipeline.py  first.")
     return joblib.load(MODEL_PATH)
 
 
-def feature_cols():
-    m = load_model()
-    return m["numeric_cols"] + m["categorical_cols"]
-
-
 def risk_level(prob, threshold):
+    """Low below the flag line, High from 50%, Medium in between."""
     if prob < threshold:
         return "Low"
     return "High" if prob >= 0.5 else "Medium"
 
 
 def describe(col, value):
+    """Readable text for one input, e.g. 'Tenure: 2 months'."""
     if col == "tenure":
-        return f"Tenure: {int(value)} month{'s' if int(value) != 1 else ''}"
+        months = int(value)
+        return f"Tenure: {months} month{'' if months == 1 else 's'}"
     if col == "SeniorCitizen":
         return f"Senior citizen: {'Yes' if int(value) == 1 else 'No'}"
-    return f"{LABELS.get(col, col)}: {value}"
-
-
-def explain(row, n_background=None):
-    """Probability change caused by each input versus typical customers (percentage points)."""
-    m = load_model()
-    cols = feature_cols()
-    bg = m["explain"]["background"]
-    if n_background:
-        bg = bg.head(n_background)
-    base_p = m["pipeline"].predict_proba(row[cols])[:, 1][0]
-    blocks = []
-    for c in cols:
-        b = pd.DataFrame([row[cols].iloc[0].to_dict()] * len(bg))
-        b[c] = bg[c].values
-        blocks.append(b)
-    probs = m["pipeline"].predict_proba(pd.concat(blocks, ignore_index=True)[cols])[:, 1]
-    probs = probs.reshape(len(cols), len(bg)).mean(axis=1)
-    effects = pd.DataFrame({
-        "feature": cols,
-        "label": [describe(c, row.iloc[0][c]) for c in cols],
-        "effect": (base_p - probs) * 100,
-    })
-    return effects.reindex(effects["effect"].abs().sort_values(ascending=False).index).reset_index(drop=True)
-
-
-def recommendations(row, effects, level):
-    if level == "Low":
-        return ["No action needed. Keep the usual engagement."]
-    raising = effects[effects["effect"] > 0.5]["feature"].tolist()
-    out = []
-    for feat in raising:
-        for f, v, text in ACTIONS:
-            if f != feat or text in out:
-                continue
-            val = row.iloc[0][f]
-            if f == "tenure" and int(val) > 12:
-                continue
-            if v is None or val == v:
-                out.append(text)
-    return out[:4] or ["Reach out with a personal retention offer."]
+    return f"{LABELS[col]}: {value}"
 
 
 def prepare(data):
-    """Accept a dict or DataFrame, return a DataFrame with the model's columns."""
+    """Accept a dict or DataFrame and return clean model inputs. Raises ValueError on bad data."""
     df = pd.DataFrame([data]) if isinstance(data, dict) else data.copy()
-    missing = [c for c in feature_cols() if c not in df.columns]
+    missing = [c for c in FEATURES if c not in df.columns]
     if missing:
         raise ValueError("Missing columns: " + ", ".join(missing))
-    df["tenure"] = pd.to_numeric(df["tenure"], errors="coerce")
-    df["SeniorCitizen"] = pd.to_numeric(df["SeniorCitizen"], errors="coerce")
-    for c in load_model()["categorical_cols"]:
+    for c in ["tenure", "SeniorCitizen"]:
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    for c in CATEGORICAL_COLS:
         df[c] = df[c].astype(str).str.strip()
     bad = df[["tenure", "SeniorCitizen"]].isna().any(axis=1)
     if bad.any():
-        raise ValueError(f"{int(bad.sum())} row(s) have an empty or non-numeric tenure / SeniorCitizen.")
-    return df
+        raise ValueError(f"{int(bad.sum())} row(s) have an empty or non-numeric tenure or SeniorCitizen.")
+    return df[FEATURES].reset_index(drop=True)
+
+
+def swap_effects(rows, probs, background):
+    """How much each input moves each customer's churn chance (in points, 0-1 scale).
+
+    Each input is swapped for the values of typical customers; the average drop in the
+    churn chance is that input's effect. Positive = the customer's value raises the risk.
+    Returns an array of shape (customers, inputs).
+    """
+    pipe = load_model()["pipeline"]
+    n, k = len(rows), len(background)
+    repeated = rows.loc[rows.index.repeat(k)].reset_index(drop=True)
+    effects = np.zeros((n, len(FEATURES)))
+    for j, col in enumerate(FEATURES):
+        swapped = repeated.copy()
+        swapped[col] = np.tile(background[col].values, n)
+        effects[:, j] = probs - pipe.predict_proba(swapped)[:, 1].reshape(n, k).mean(axis=1)
+    return effects
+
+
+def recommendations(row, effects, level):
+    """Up to MAX_ACTIONS retention actions for the inputs that raise this customer's risk."""
+    if level == "Low":
+        return ["No action needed. Keep the usual engagement."]
+    out = []
+    for feat in effects.loc[effects["effect"] > 0.5, "feature"]:
+        value = row[feat]
+        for f, trigger, text in ACTIONS:
+            if f != feat or text in out:
+                continue
+            if f == "tenure" and int(value) > NEW_CUSTOMER_MONTHS:
+                continue
+            if trigger is None or value == trigger:
+                out.append(text)
+    return out[:MAX_ACTIONS] or ["Reach out with a personal retention offer."]
 
 
 def predict_one(customer):
+    """Churn chance, risk level, the effect of every input and suggested actions for one customer."""
     m = load_model()
-    row = prepare(customer)
-    prob = float(m["pipeline"].predict_proba(row[feature_cols()])[:, 1][0])
+    rows = prepare(customer)
+    prob = float(m["pipeline"].predict_proba(rows)[:, 1][0])
     level = risk_level(prob, m["threshold"])
-    effects = explain(row)
+    row = rows.iloc[0]
+    effects = pd.DataFrame({
+        "feature": FEATURES,
+        "label": [describe(c, row[c]) for c in FEATURES],
+        "effect": swap_effects(rows, prob, m["background"])[0] * 100,
+    })
+    effects = effects.reindex(effects["effect"].abs().sort_values(ascending=False).index).reset_index(drop=True)
     return {
         "probability": prob,
         "threshold": m["threshold"],
@@ -153,57 +135,34 @@ def predict_one(customer):
     }
 
 
-def main_reasons(data, probs):
-    """Vectorised: the input that raises each customer's risk the most."""
+def predict_batch(df):
+    """Score a list: adds churn_probability, risk and main_reason, sorted from highest risk."""
     m = load_model()
-    cols = feature_cols()
-    k = 25 if len(data) <= 1000 else 10
-    bg = m["explain"]["background"].head(k)
-    base = data[cols].reset_index(drop=True)
-    n = len(base)
-    rep = base.loc[base.index.repeat(k)].reset_index(drop=True)
-    effects = np.zeros((n, len(cols)))
-    for j, c in enumerate(cols):
-        swapped = rep.copy()
-        swapped[c] = np.tile(bg[c].values, n)
-        p = m["pipeline"].predict_proba(swapped)[:, 1].reshape(n, k).mean(axis=1)
-        effects[:, j] = probs - p
-    reasons = []
-    for i in range(n):
-        j = int(np.argmax(effects[i]))
-        reasons.append(describe(cols[j], base.iloc[i][cols[j]]) if effects[i, j] > 0.005 else "")
-    return reasons
+    rows = prepare(df)
+    probs = m["pipeline"].predict_proba(rows)[:, 1]
+    # Fewer comparison customers for big lists keeps scoring fast
+    background = m["background"].head(25 if len(rows) <= 1000 else 10)
+    effects = swap_effects(rows, probs, background)
+    top = effects.argmax(axis=1)
+    reasons = [describe(FEATURES[j], rows.iloc[i, j]) if effects[i, j] > 0.005 else ""
+               for i, j in enumerate(top)]
 
-
-def predict_batch(df, explain_rows=True):
-    m = load_model()
-    data = prepare(df)
-    probs = m["pipeline"].predict_proba(data[feature_cols()])[:, 1]
-    out = df.copy()
+    out = df.reset_index(drop=True).copy()
     out.insert(0, "churn_probability", np.round(probs, 3))
     out.insert(1, "risk", [risk_level(p, m["threshold"]) for p in probs])
-    if explain_rows:
-        out.insert(2, "main_reason", main_reasons(data, probs))
+    out.insert(2, "main_reason", reasons)
     return out.sort_values("churn_probability", ascending=False).reset_index(drop=True)
 
 
 if __name__ == "__main__":
-    examples = {
-        "High-risk example": dict(tenure=2, SeniorCitizen=0, gender="Female", Partner="No", Dependents="No",
-                                  PhoneService="Yes", MultipleLines="No", InternetService="Fiber optic",
-                                  OnlineSecurity="No", OnlineBackup="No", DeviceProtection="No", TechSupport="No",
-                                  StreamingTV="Yes", StreamingMovies="Yes", Contract="Month-to-month",
-                                  PaperlessBilling="Yes", PaymentMethod="Electronic check"),
-        "Low-risk example": dict(tenure=60, SeniorCitizen=0, gender="Male", Partner="Yes", Dependents="Yes",
-                                 PhoneService="Yes", MultipleLines="Yes", InternetService="DSL",
-                                 OnlineSecurity="Yes", OnlineBackup="Yes", DeviceProtection="Yes", TechSupport="Yes",
-                                 StreamingTV="No", StreamingMovies="No", Contract="Two year",
-                                 PaperlessBilling="No", PaymentMethod="Bank transfer (automatic)"),
-    }
-    for name, c in examples.items():
-        r = predict_one(c)
-        print(f"\n{name}: {r['probability']:.1%}  ({r['risk']}, flagged={r['flagged']})")
-        for _, e in r["effects"].head(4).iterrows():
-            print(f"   {e['effect']:+5.1f} pts  {e['label']}")
-        for a in r["actions"]:
-            print("   ->", a)
+    example = dict(tenure=2, SeniorCitizen=0, gender="Female", Partner="No", Dependents="No",
+                   PhoneService="Yes", MultipleLines="No", InternetService="Fiber optic",
+                   OnlineSecurity="No", OnlineBackup="No", DeviceProtection="No", TechSupport="No",
+                   StreamingTV="Yes", StreamingMovies="Yes", Contract="Month-to-month",
+                   PaperlessBilling="Yes", PaymentMethod="Electronic check")
+    r = predict_one(example)
+    print(f"High-risk example: {r['probability']:.1%} ({r['risk']}, flagged={r['flagged']})")
+    for _, e in r["effects"].head(4).iterrows():
+        print(f"   {e['effect']:+5.1f} pts  {e['label']}")
+    for a in r["actions"]:
+        print("   ->", a)

@@ -2,7 +2,7 @@
 
 Spot telecom customers who are likely to cancel, see **why**, and get a suggested next step.
 
-**[Live demo](https://telcochurnprediction-rphdf9uthz5k9pwdtai8y8.streamlit.app/)** · Python · scikit-learn · Streamlit
+**[Live demo](https://fakhurddin-churn-predictor.streamlit.app/)** · Python · scikit-learn · Streamlit
 
 ![App screenshot](docs/app-screenshot.png)
 
@@ -36,12 +36,14 @@ false alarms, which is a good trade when a retention offer costs much less than 
 
 ## What the app does
 
-- **Check a customer:** enter details and see the churn chance, risk level, the factors that
-  push it up or down, and retention actions. Results update instantly. Three example
-  customers are one click away.
-- **Score a customer list:** upload a CSV (up to 5,000 rows), get every customer's churn chance,
-  risk level and main reason, sorted by risk, and download the result.
-- **How good is the model?:** honest test-set numbers, charts and how it was built.
+- **Check a customer:** enter details and see the churn chance on a Low / Medium / High scale,
+  the details that push it up or down, and suggested retention actions. Results update
+  instantly, and three example customers are one click away.
+- **Score a list:** upload a CSV (up to 5,000 rows), get every customer's churn chance, risk
+  level and main reason, sorted by risk, filter by risk level and download the result. A
+  built-in guide lists every column and its allowed values.
+- **Model quality:** honest test-set numbers in plain words, charts, how it was built, a short
+  glossary and the limits.
 
 ## How it was built
 
@@ -73,7 +75,7 @@ false alarms, which is a good trade when a retention offer costs much less than 
 ```bash
 git clone https://github.com/fakhurddin/Telco_Churn_Prediction.git
 cd Telco_Churn_Prediction
-pip install -r requirements.txt
+pip install -r requirements.txt      # Python 3.11 or newer (the demo runs on 3.13)
 streamlit run app.py
 ```
 
@@ -90,7 +92,8 @@ python run_pipeline.py          # add --no-eda to skip charts, --app to launch t
 app.py                  Streamlit app
 run_pipeline.py         Runs the full pipeline on any OS
 src/
-  data_cleaning.py      Fix types, drop empty rows, encode the target
+  config.py             Paths, model inputs and colours shared by every step
+  data_cleaning.py      Drop customers with no bill yet, encode the target
   eda.py                Exploratory charts -> data/eda_plots/
   train_model.py        Compare, tune, pick threshold, evaluate, save
   predict.py            Load the model, score and explain customers

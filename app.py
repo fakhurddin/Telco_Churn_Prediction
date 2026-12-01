@@ -1,5 +1,5 @@
 """
-Customer Churn Predictor — Streamlit app.
+Customer Churn Predictor: the Streamlit app.
 
     streamlit run app.py
 """
@@ -7,300 +7,415 @@ Customer Churn Predictor — Streamlit app.
 import os
 import sys
 
-import altair as alt
 import pandas as pd
 import streamlit as st
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(ROOT, "src"))
-from predict import RISK_STYLE, feature_cols, load_model, predict_batch, predict_one  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
+from config import AMBER, BLUE, CATEGORICAL_COLS, FEATURES, GREEN, MUTED, PLOT_DIR, RAW_PATH, RED, TARGET  # noqa: E402
+from predict import load_model, predict_batch, predict_one  # noqa: E402
 
 REPO_URL = "https://github.com/fakhurddin/Telco_Churn_Prediction"
-PLOTS = os.path.join(ROOT, "data", "model_plots")
 MAX_ROWS = 5000
 
-st.set_page_config(page_title="Customer Churn Predictor", page_icon="📉", layout="wide")
+# Colour, soft background and plain-language meaning of each risk level
+RISK = {
+    "Low": {"color": GREEN, "bg": "#F0FDF4", "text": "Low risk", "meaning": "Unlikely to leave."},
+    "Medium": {"color": AMBER, "bg": "#FFFBEB", "text": "Medium risk", "meaning": "Worth a retention check-in."},
+    "High": {"color": RED, "bg": "#FEF2F2", "text": "High risk", "meaning": "Act soon: likely to leave."},
+}
 
-st.markdown("""
+# Form choices -> model columns
+ADDONS = {"Online security": "OnlineSecurity", "Online backup": "OnlineBackup",
+          "Device protection": "DeviceProtection", "Tech support": "TechSupport",
+          "Streaming TV": "StreamingTV", "Streaming movies": "StreamingMovies"}
+HOUSEHOLD = {"Senior citizen": "SeniorCitizen", "Partner": "Partner", "Dependents": "Dependents"}
+CONTRACTS = ["Month-to-month", "One year", "Two year"]
+INTERNET = ["Fiber optic", "DSL", "No"]
+PAYMENTS = ["Electronic check", "Mailed check", "Bank transfer (automatic)", "Credit card (automatic)"]
+
+EXAMPLES = {
+    "High risk": dict(tenure=2, Contract="Month-to-month", PaymentMethod="Electronic check", PaperlessBilling=True,
+                      InternetService="Fiber optic", PhoneService=True, MultipleLines=False,
+                      addons=["Streaming TV", "Streaming movies"], household=[], gender="Female"),
+    "Medium risk": dict(tenure=14, Contract="Month-to-month", PaymentMethod="Mailed check", PaperlessBilling=True,
+                        InternetService="DSL", PhoneService=True, MultipleLines=True,
+                        addons=["Online backup"], household=["Partner"], gender="Male"),
+    "Low risk": dict(tenure=60, Contract="Two year", PaymentMethod="Bank transfer (automatic)", PaperlessBilling=False,
+                     InternetService="DSL", PhoneService=True, MultipleLines=True,
+                     addons=["Online security", "Online backup", "Device protection", "Tech support"],
+                     household=["Partner", "Dependents"], gender="Male"),
+}
+
+# What each column of an uploaded list means (allowed values come from the data)
+MEANING = {
+    "tenure": "Months with the company", "SeniorCitizen": "1 = senior citizen, 0 = not",
+    "gender": "Customer's gender", "Partner": "Has a partner", "Dependents": "Has dependents",
+    "PhoneService": "Has phone service", "MultipleLines": "Has more than one phone line",
+    "InternetService": "Type of internet", "OnlineSecurity": "Add-on", "OnlineBackup": "Add-on",
+    "DeviceProtection": "Add-on", "TechSupport": "Add-on", "StreamingTV": "Add-on",
+    "StreamingMovies": "Add-on", "Contract": "Contract length", "PaperlessBilling": "Gets bills online",
+    "PaymentMethod": "How the customer pays",
+}
+
+st.set_page_config(page_title="Customer Churn Predictor", page_icon=":material/insights:", layout="wide")
+
+st.markdown(f"""
 <style>
-  .block-container { padding-top: 2rem; padding-bottom: 3rem; max-width: 1200px; }
-  .card { border: 1px solid #E5E7EB; border-radius: 14px; padding: 1.1rem 1.25rem; background: #FFFFFF; }
-  .muted { color: #6B7280; font-size: 0.9rem; }
-  .big { font-size: 2.6rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
-  .badge { display: inline-block; padding: 0.2rem 0.7rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
-  .bar { position: relative; height: 10px; border-radius: 999px; background: #EEF0F3; margin: 0.9rem 0 0.4rem; }
-  .bar > span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; }
-  .bar > i { position: absolute; top: -5px; bottom: -5px; width: 2px; background: #111827; }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; margin: 0.5rem 0 1.25rem; }
-  .stat { border: 1px solid #E5E7EB; border-radius: 12px; padding: 0.7rem 0.9rem; background: #FFFFFF; }
-  .stat b { display: block; font-size: 1.5rem; line-height: 1.2; color: #111827; }
-  .stat span { color: #6B7280; font-size: 0.85rem; }
-  @media (max-width: 640px) { .stats { grid-template-columns: 1fr 1fr; } .big { font-size: 2.2rem; } }
-  .action { padding: 0.55rem 0.8rem; border-radius: 10px; background: #F5F7FA; margin-bottom: 0.45rem; font-size: 0.95rem; }
+  .block-container {{ max-width: 1180px; padding: 2.2rem 1.5rem 3rem; }}
+  h1, h2, h3, h4 {{ letter-spacing: -0.015em; }}
+  [class*="st-key-card"] {{ background: #FFFFFF; box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 6px 20px rgba(15,23,42,.04); }}
+  [data-testid="stMetric"] {{ background: #FFFFFF; }}
+  .muted {{ color: {MUTED}; }}
+  .eyebrow {{ color: {MUTED}; font-size: .78rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }}
+  .steps {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; margin: .25rem 0 1.25rem; }}
+  .step {{ display: flex; gap: .75rem; align-items: flex-start; background: #FFFFFF; border: 1px solid #E2E8F0;
+           border-radius: 16px; padding: .85rem 1rem; }}
+  .step b {{ display: block; font-size: .95rem; }}
+  .step span {{ color: {MUTED}; font-size: .86rem; line-height: 1.4; }}
+  .num {{ flex: 0 0 28px; height: 28px; border-radius: 999px; background: #EFF6FF; color: {BLUE};
+          display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: .85rem; }}
+  .result-top {{ display: flex; align-items: center; gap: .9rem; flex-wrap: wrap; margin: .35rem 0 .2rem; }}
+  .big {{ font-size: 3.4rem; font-weight: 700; line-height: 1; letter-spacing: -0.03em; }}
+  .pill {{ display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .85rem; border-radius: 999px;
+           font-weight: 600; font-size: .9rem; }}
+  .pill i {{ width: 8px; height: 8px; border-radius: 999px; display: inline-block; }}
+  .gauge {{ position: relative; display: flex; height: 12px; border-radius: 999px; overflow: visible; margin: 1.4rem 0 .5rem; }}
+  .gauge > div:first-child {{ border-radius: 999px 0 0 999px; }}
+  .gauge > div:nth-child(3) {{ border-radius: 0 999px 999px 0; }}
+  .gauge .marker {{ position: absolute; top: 50%; width: 22px; height: 22px; border-radius: 999px; background: #FFFFFF;
+                    border: 5px solid; transform: translate(-50%, -50%); box-shadow: 0 2px 6px rgba(15,23,42,.2); }}
+  .scale {{ position: relative; height: 1.2rem; font-size: .78rem; color: {MUTED}; }}
+  .scale span {{ position: absolute; transform: translateX(-50%); white-space: nowrap; }}
+  .scale span:first-child {{ transform: none; }} .scale span:last-child {{ transform: translateX(-100%); }}
+  .zones {{ display: flex; gap: .4rem 1rem; flex-wrap: wrap; font-size: .82rem; color: {MUTED}; margin: .7rem 0 .4rem; }}
+  .zones b {{ font-weight: 600; }}
+  .drv {{ margin-bottom: .85rem; }}
+  .drv-top {{ display: flex; justify-content: space-between; gap: .75rem; font-size: .92rem; margin-bottom: .3rem; }}
+  .drv-track {{ position: relative; height: 10px; border-radius: 999px; background: #F1F5F9; }}
+  .drv-track i {{ position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; background: #CBD5E1; }}
+  .drv-track div {{ position: absolute; top: 0; bottom: 0; border-radius: 999px; }}
+  .action {{ display: flex; gap: .7rem; align-items: flex-start; padding: .7rem .9rem; border-radius: 14px;
+             background: #F8FAFC; border: 1px solid #E2E8F0; margin-bottom: .5rem; font-size: .95rem; }}
+  .note {{ border-radius: 16px; padding: .9rem 1rem; height: 100%; background: #FFFFFF; border: 1px solid #E2E8F0; }}
+  .note b {{ display: block; margin-bottom: .25rem; }}
+  .note span {{ color: {MUTED}; font-size: .9rem; line-height: 1.45; }}
+  @media (max-width: 700px) {{
+    .steps {{ grid-template-columns: 1fr; }}
+    .big {{ font-size: 2.8rem; }}
+    .block-container {{ padding: 1.4rem 1rem 2.5rem; }}
+  }}
 </style>
 """, unsafe_allow_html=True)
 
 
-@st.cache_resource(show_spinner=False)
-def model():
-    return load_model()
+@st.cache_data(show_spinner=False)
+def raw_data():
+    return pd.read_csv(RAW_PATH)
 
 
-m = model()
-S = m["summary"]
-T = S["test"]
-
-EXAMPLES = {
-    "High risk": dict(tenure=2, SeniorCitizen=False, gender="Female", Partner=False, Dependents=False,
-                      PhoneService=True, MultipleLines=False, InternetService="Fiber optic",
-                      OnlineSecurity=False, OnlineBackup=False, DeviceProtection=False, TechSupport=False,
-                      StreamingTV=True, StreamingMovies=True, Contract="Month-to-month",
-                      PaperlessBilling=True, PaymentMethod="Electronic check"),
-    "Medium risk": dict(tenure=14, SeniorCitizen=False, gender="Male", Partner=True, Dependents=False,
-                        PhoneService=True, MultipleLines=True, InternetService="DSL",
-                        OnlineSecurity=False, OnlineBackup=True, DeviceProtection=False, TechSupport=False,
-                        StreamingTV=False, StreamingMovies=False, Contract="Month-to-month",
-                        PaperlessBilling=True, PaymentMethod="Mailed check"),
-    "Low risk": dict(tenure=60, SeniorCitizen=False, gender="Male", Partner=True, Dependents=True,
-                     PhoneService=True, MultipleLines=True, InternetService="DSL",
-                     OnlineSecurity=True, OnlineBackup=True, DeviceProtection=True, TechSupport=True,
-                     StreamingTV=False, StreamingMovies=False, Contract="Two year",
-                     PaperlessBilling=False, PaymentMethod="Bank transfer (automatic)"),
-}
-ADDONS = ["OnlineSecurity", "OnlineBackup", "DeviceProtection", "TechSupport", "StreamingTV", "StreamingMovies"]
-
-if "tenure" not in st.session_state:
-    st.session_state.update(EXAMPLES["Medium risk"])
+def steps_html(items):
+    return "<div class='steps'>" + "".join(
+        f"<div class='step'><span class='num'>{i}</span><div><b>{title}</b><span>{text}</span></div></div>"
+        for i, (title, text) in enumerate(items, 1)) + "</div>"
 
 
 def load_example(name):
     st.session_state.update(EXAMPLES[name])
 
 
-def yes(v):
-    return "Yes" if v else "No"
-
-
 def customer_from_state():
+    """Turn the form into one row of model inputs."""
     s = st.session_state
-    internet = s.InternetService
-    c = {
-        "tenure": int(s.tenure), "SeniorCitizen": int(s.SeniorCitizen), "gender": s.gender,
-        "Partner": yes(s.Partner), "Dependents": yes(s.Dependents),
-        "PhoneService": yes(s.PhoneService),
-        "MultipleLines": yes(s.MultipleLines) if s.PhoneService else "No phone service",
-        "InternetService": internet, "Contract": s.Contract,
-        "PaperlessBilling": yes(s.PaperlessBilling), "PaymentMethod": s.PaymentMethod,
+    yes = {True: "Yes", False: "No"}
+    no_net = s.InternetService == "No"
+    customer = {
+        "tenure": int(s.tenure), "gender": s.gender, "Contract": s.Contract,
+        "PaymentMethod": s.PaymentMethod, "PaperlessBilling": yes[s.PaperlessBilling],
+        "InternetService": s.InternetService, "PhoneService": yes[s.PhoneService],
+        "MultipleLines": yes[s.MultipleLines] if s.PhoneService else "No phone service",
     }
-    for a in ADDONS:
-        c[a] = yes(s[a]) if internet != "No" else "No internet service"
-    return c
+    for label, col in HOUSEHOLD.items():
+        customer[col] = yes[label in s.household]
+    customer["SeniorCitizen"] = int(customer["SeniorCitizen"] == "Yes")
+    for label, col in ADDONS.items():
+        customer[col] = "No internet service" if no_net else yes[label in s.addons]
+    return customer
 
 
-# ── header ──────────────────────────────────────────────────────────────────
+def result_card(result, avg):
+    style = RISK[result["risk"]]
+    pct, thr = result["probability"] * 100, result["threshold"] * 100
+    flag = "Flagged for retention" if result["flagged"] else "Not flagged"
+    return f"""
+    <div class="eyebrow">Chance this customer leaves</div>
+    <div class="result-top">
+      <span class="big" style="color:{style['color']}">{pct:.0f}%</span>
+      <span class="pill" style="background:{style['bg']};color:{style['color']}">
+        <i style="background:{style['color']}"></i>{style['text']}</span>
+    </div>
+    <div style="margin-top:.4rem">About <b>{pct:.0f} in 100</b> customers like this one cancel.
+      {style['meaning']} <span class="muted">· {flag}</span></div>
+    <div class="gauge">
+      <div style="width:{thr:.1f}%;background:#DCFCE7"></div>
+      <div style="width:{50 - thr:.1f}%;background:#FEF3C7"></div>
+      <div style="width:50%;background:#FEE2E2"></div>
+      <span class="marker" style="left:{min(max(pct, 1.5), 98.5):.1f}%;border-color:{style['color']}"></span>
+    </div>
+    <div class="scale"><span style="left:0">0%</span><span style="left:{thr:.1f}%">{thr:.0f}% flag line</span>
+      <span style="left:50%">50%</span><span style="left:100%">100%</span></div>
+    <div class="zones"><span><b style="color:{GREEN}">Low</b> under {thr:.0f}%</span>
+      <span><b style="color:{AMBER}">Medium</b> {thr:.0f}–50%</span><span><b style="color:{RED}">High</b> 50% and up</span>
+      <span>Average customer: {avg:.0%}</span></div>
+    """
+
+
+def drivers_html(effects, n=6):
+    """Diverging bars: right (red) raises the churn chance, left (green) lowers it."""
+    eff = effects.head(n)
+    reach = eff["effect"].abs().max() or 1
+    rows = []
+    for label, v in zip(eff["label"], eff["effect"]):
+        color = RED if v > 0 else GREEN
+        width = abs(v) / reach * 50
+        left = 50 if v > 0 else 50 - width
+        rows.append(f"<div class='drv'><div class='drv-top'><span>{label}</span>"
+                    f"<b style='color:{color}'>{v:+.1f} pts</b></div><div class='drv-track'><i></i>"
+                    f"<div style='left:{left:.1f}%;width:{max(width, 1):.1f}%;background:{color}'></div></div></div>")
+    legend = (f"<div class='zones' style='margin:0 0 .8rem'><span><b style='color:{RED}'>●</b> Raises the risk</span>"
+              f"<span><b style='color:{GREEN}'>●</b> Lowers the risk</span></div>")
+    return legend + "".join(rows)
+
+
+m = load_model()
+S = m["summary"]
+T = S["test"]
+
+if "tenure" not in st.session_state:
+    st.session_state.update(EXAMPLES["Medium risk"])
+
+# ── header ─────────────────────────────────────────────────────────────────────
 st.title("Customer Churn Predictor")
 st.markdown(
-    "Spot telecom customers who are likely to cancel, see **why**, and get a suggested next step. "
-    f"Trained on {S['train_rows'] + S['test_rows']:,} real customer records "
-    "(IBM Telco Customer Churn).")
-stats = [
-    (f"{T['recall']:.0%}", "of leavers caught", "Share of customers who left that the model flags (test set)."),
-    (f"{T['precision']:.0%}", "of flags correct", "Share of flagged customers who really left (test set)."),
-    (f"{T['roc_auc']:.2f}", "ROC-AUC", "How well the model ranks leavers above stayers (1.0 = perfect)."),
-    (f"{S['churn_rate']:.0%}", "average churn", "Share of all customers in the data who left."),
-]
-st.markdown("<div class='stats'>" + "".join(
-    f"<div class='stat' title='{tip}'><b>{v}</b><span>{label}</span></div>" for v, label, tip in stats
-) + "</div>", unsafe_allow_html=True)
+    "<p class='muted' style='font-size:1.05rem;margin-top:-.4rem'>Find telecom customers who are likely to cancel, "
+    "see <b>why</b>, and get a suggested next step. Trained on "
+    f"{S['train_rows'] + S['test_rows']:,} real customer records (IBM Telco Customer Churn).</p>",
+    unsafe_allow_html=True)
 
-tab1, tab2, tab3 = st.tabs(["Check a customer", "Score a customer list", "How good is the model?"])
+k1, k2, k3, k4 = st.columns(4)
+k1.metric("Leavers caught", f"{T['recall']:.0%}", border=True,
+          help="Of the test customers who really left, the share the model flagged.")
+k2.metric("Flags that are right", f"{T['precision']:.0%}", border=True,
+          help="Of the customers the model flagged, the share who really left.")
+k3.metric("Ranking quality (ROC-AUC)", f"{T['roc_auc']:.2f}", border=True,
+          help="How well the model ranks leavers above stayers. 0.5 is guessing, 1.0 is perfect.")
+k4.metric("Average churn", f"{S['churn_rate']:.0%}", border=True,
+          help="Share of all customers in the data who left.")
+st.write("")
 
-# ── tab 1: single customer ──────────────────────────────────────────────────
+tab1, tab2, tab3 = st.tabs([":material/person_search: Check a customer", ":material/groups: Score a list",
+                            ":material/verified: Model quality"])
+
+# ── tab 1: one customer ────────────────────────────────────────────────────────
 with tab1:
-    st.caption("Try an example:")
-    e1, e2, e3, _ = st.columns([1, 1, 1, 3])
-    e1.button("High risk", on_click=load_example, args=("High risk",), width="stretch")
-    e2.button("Medium risk", on_click=load_example, args=("Medium risk",), width="stretch")
-    e3.button("Low risk", on_click=load_example, args=("Low risk",), width="stretch")
+    st.markdown(steps_html([
+        ("Pick an example or enter details", "Every change updates the result straight away."),
+        ("Read the churn chance", "The colour shows the risk level; the bars show why."),
+        ("Use the next step", "Suggested offers target the details that raise the risk."),
+    ]), unsafe_allow_html=True)
 
-    left, right = st.columns([1.05, 1], gap="large")
+    st.markdown("<span class='eyebrow'>Try an example customer</span>", unsafe_allow_html=True)
+    ex = st.container(horizontal=True, gap="small")
+    for name, icon in [("High risk", ":material/trending_up:"), ("Medium risk", ":material/trending_flat:"),
+                       ("Low risk", ":material/trending_down:")]:
+        ex.button(name, icon=icon, on_click=load_example, args=(name,))
+    st.write("")
+
+    left, right = st.columns([1.1, 1], gap="large")
     with left:
-        st.subheader("Customer details")
-        st.slider("Tenure (months with the company)", 1, 72, key="tenure")
-        a, b = st.columns(2)
-        a.selectbox("Contract", ["Month-to-month", "One year", "Two year"], key="Contract")
-        b.selectbox("Payment method", ["Electronic check", "Mailed check", "Bank transfer (automatic)",
-                                       "Credit card (automatic)"], key="PaymentMethod")
-        a.selectbox("Internet service", ["Fiber optic", "DSL", "No"], key="InternetService")
-        b.selectbox("Gender", ["Female", "Male"], key="gender")
+        with st.container(border=True, key="card_contract"):
+            st.markdown("#### :material/description: Contract and billing")
+            st.segmented_control("Contract", CONTRACTS, key="Contract", required=True, width="stretch",
+                                 help="Longer contracts usually mean lower churn.")
+            st.selectbox("Payment method", PAYMENTS, key="PaymentMethod")
+            st.toggle("Paperless billing (bills sent online)", key="PaperlessBilling")
+            st.slider("Tenure: months with the company", 1, 72, key="tenure",
+                      help="New customers leave much more often than long-standing ones.")
 
-        no_net = st.session_state.InternetService == "No"
-        st.markdown("**Services**" + (" &nbsp;<span class='muted'>(no internet, so add-ons are off)</span>"
-                                      if no_net else ""), unsafe_allow_html=True)
-        s1, s2, s3 = st.columns(3)
-        s1.toggle("Online security", key="OnlineSecurity", disabled=no_net)
-        s2.toggle("Online backup", key="OnlineBackup", disabled=no_net)
-        s3.toggle("Device protection", key="DeviceProtection", disabled=no_net)
-        s1.toggle("Tech support", key="TechSupport", disabled=no_net)
-        s2.toggle("Streaming TV", key="StreamingTV", disabled=no_net)
-        s3.toggle("Streaming movies", key="StreamingMovies", disabled=no_net)
+        with st.container(border=True, key="card_services"):
+            st.markdown("#### :material/router: Services")
+            st.segmented_control("Internet", INTERNET, key="InternetService", required=True, width="stretch",
+                                 format_func=lambda v: "No internet" if v == "No" else v)
+            no_net = st.session_state.InternetService == "No"
+            st.pills("Add-ons", list(ADDONS), selection_mode="multi", key="addons", disabled=no_net,
+                     help="Click to switch an add-on on or off." if not no_net else
+                     "Add-ons need internet service.")
+            p1, p2 = st.columns(2)
+            p1.toggle("Phone service", key="PhoneService")
+            p2.toggle("Multiple lines", key="MultipleLines", disabled=not st.session_state.PhoneService)
 
-        st.markdown("**Account and household**")
-        p1, p2, p3 = st.columns(3)
-        p1.toggle("Phone service", key="PhoneService")
-        p2.toggle("Multiple lines", key="MultipleLines", disabled=not st.session_state.PhoneService)
-        p3.toggle("Paperless billing", key="PaperlessBilling")
-        p1.toggle("Partner", key="Partner")
-        p2.toggle("Dependents", key="Dependents")
-        p3.toggle("Senior citizen", key="SeniorCitizen")
+        with st.container(border=True, key="card_customer"):
+            st.markdown("#### :material/person: About the customer")
+            st.pills("Household", list(HOUSEHOLD), selection_mode="multi", key="household")
+            st.segmented_control("Gender", ["Female", "Male"], key="gender", required=True)
 
     result = predict_one(customer_from_state())
-    style = RISK_STYLE[result["risk"]]
     with right:
-        st.subheader("Prediction")
-        pct = result["probability"] * 100
-        thr = result["threshold"] * 100
-        decision = ("Flagged for retention" if result["flagged"] else "Not flagged")
-        st.markdown(f"""
-        <div class="card">
-          <div class="muted">Chance this customer cancels</div>
-          <div class="big" style="color:{style['color']}">{pct:.0f}%</div>
-          <span class="badge" style="background:{style['color']}1A;color:{style['color']}">{style['text']}</span>
-          &nbsp;<span class="muted">{decision}</span>
-          <div class="bar"><span style="width:{pct:.1f}%;background:{style['color']}"></span><i style="left:{thr:.1f}%"></i></div>
-          <div class="muted">Black line = flag threshold ({thr:.0f}%). Average customer: {S['churn_rate']:.0%}.</div>
-        </div>
-        """, unsafe_allow_html=True)
+        with st.container(border=True, key="card_result"):
+            st.markdown(f"<div style='padding-bottom:.3rem'>{result_card(result, S['churn_rate'])}</div>",
+                        unsafe_allow_html=True)
 
-        st.markdown("#### What drives this prediction")
-        eff = result["effects"].head(6).copy()
-        eff["direction"] = eff["effect"].apply(lambda v: "Raises risk" if v > 0 else "Lowers risk")
-        chart = (
-            alt.Chart(eff)
-            .mark_bar(cornerRadius=4)
-            .encode(
-                x=alt.X("effect:Q", title="Change in churn chance (percentage points)"),
-                y=alt.Y("label:N", sort=list(eff["label"]), title=None,
-                        axis=alt.Axis(labelLimit=220, labelFontSize=12, labelPadding=6)),
-                color=alt.Color("direction:N", scale=alt.Scale(domain=["Raises risk", "Lowers risk"],
-                                                               range=["#E5484D", "#16A34A"]),
-                                legend=alt.Legend(orient="bottom", title=None)),
-                tooltip=[alt.Tooltip("label:N", title="Factor"),
-                         alt.Tooltip("effect:Q", title="Points", format="+.1f")],
-            )
-            .properties(height=38 * len(eff))
-        )
-        st.altair_chart(chart, width="stretch", height=40 * len(eff) + 70)
-        st.caption("Each bar compares this customer's value with typical customers, keeping everything else the same.")
+        with st.container(border=True, key="card_drivers"):
+            st.markdown("#### :material/bar_chart: Why this result")
+            st.caption("How much each detail moves the churn chance compared with a typical customer, in percentage points.")
+            st.markdown(drivers_html(result["effects"]), unsafe_allow_html=True)
 
-        st.markdown("#### Suggested next step")
-        for a in result["actions"]:
-            st.markdown(f"<div class='action'>{a}</div>", unsafe_allow_html=True)
+        with st.container(border=True, key="card_actions"):
+            st.markdown("#### :material/lightbulb: Suggested next step")
+            st.markdown("".join(
+                f"<div class='action'><span class='num'>{i}</span><span>{a}</span></div>"
+                for i, a in enumerate(result["actions"], 1)), unsafe_allow_html=True)
 
-# ── tab 2: batch scoring ────────────────────────────────────────────────────
+# ── tab 2: a whole list ────────────────────────────────────────────────────────
 with tab2:
-    st.subheader("Score a whole customer list")
-    st.markdown(f"Upload a CSV with the columns below (up to {MAX_ROWS:,} rows). Extra columns, such as "
-                "a customer ID, are kept in the result.")
-    st.code(", ".join(feature_cols()), language=None, wrap_lines=True)
+    st.markdown(steps_html([
+        ("Get the template", "Download the sample file to see the columns the app needs."),
+        ("Upload your list", f"A CSV with up to {MAX_ROWS:,} customers. Extra columns, like an ID, are kept."),
+        ("Review and download", "Customers are sorted from highest risk, with the main reason for each."),
+    ]), unsafe_allow_html=True)
 
-    raw = pd.read_csv(os.path.join(ROOT, "data", "telco_churn.csv"))
-    template = raw.drop(columns=["Churn"]).sample(25, random_state=7)
-    c1, c2 = st.columns([1, 1])
-    c1.download_button("Download a sample CSV", template.to_csv(index=False).encode(),
-                       "churn_sample_customers.csv", "text/csv", width="stretch")
-    use_sample = c2.button("Score the sample list", width="stretch")
-    up = st.file_uploader("Or upload your CSV", type=["csv"])
+    sample = raw_data().drop(columns=[TARGET]).sample(25, random_state=7)
+    with st.container(border=True, key="card_upload"):
+        b1, b2 = st.columns(2)
+        b1.download_button("Download the sample CSV", sample.to_csv(index=False).encode(), "churn_sample_customers.csv",
+                           "text/csv", icon=":material/download:", width="stretch")
+        use_sample = b2.button("Try it with the sample list", icon=":material/play_arrow:", type="primary",
+                               width="stretch")
+        up = st.file_uploader("Or upload your own CSV", type=["csv"])
+
+        with st.expander("Which columns does the file need?", icon=":material/table_chart:"):
+            raw = raw_data()
+            allowed = {c: ", ".join(sorted(raw[c].astype(str).unique())) for c in CATEGORICAL_COLS}
+            allowed["tenure"] = "Whole number of months, e.g. 12"
+            allowed["SeniorCitizen"] = "1 or 0"
+            st.dataframe(pd.DataFrame([{"Column": c, "Meaning": MEANING[c], "Allowed values": allowed[c]}
+                                       for c in FEATURES]),
+                         hide_index=True, width="stretch")
 
     df_in = None
     if up is not None:
         try:
             df_in = pd.read_csv(up)
-        except Exception:
-            st.error("Could not read that file. Please upload a comma-separated CSV.")
-    elif use_sample or st.session_state.get("batch_sample"):
-        st.session_state["batch_sample"] = True
-        df_in = template
+        except (ValueError, UnicodeDecodeError):
+            st.error("Could not read that file. Please upload a comma-separated CSV.", icon=":material/error:")
+    elif use_sample or st.session_state.get("use_sample"):
+        st.session_state["use_sample"] = True
+        df_in = sample
 
     if df_in is not None:
-        missing = [c for c in feature_cols() if c not in df_in.columns]
-        if missing:
-            st.error("This file is missing: " + ", ".join(missing))
-        elif len(df_in) > MAX_ROWS:
-            st.error(f"Please upload at most {MAX_ROWS:,} rows (this file has {len(df_in):,}).")
+        if len(df_in) > MAX_ROWS:
+            st.error(f"Please upload at most {MAX_ROWS:,} rows (this file has {len(df_in):,}).", icon=":material/error:")
         else:
             try:
                 with st.spinner("Scoring customers…"):
                     scored = predict_batch(df_in)
             except ValueError as err:
-                st.error(str(err))
+                st.error(str(err), icon=":material/error:")
             else:
-                flagged = scored["risk"].isin(["Medium", "High"])
-                k1, k2, k3 = st.columns(3)
-                k1.metric("Customers scored", f"{len(scored):,}")
-                k2.metric("Flagged for retention", f"{int(flagged.sum()):,}", f"{flagged.mean():.0%} of list",
-                          delta_color="off")
-                k3.metric("High risk", f"{int((scored['risk'] == 'High').sum()):,}")
-                st.dataframe(
-                    scored, hide_index=True, width="stretch", height=420,
-                    column_config={
-                        "churn_probability": st.column_config.ProgressColumn(
-                            "Churn chance", format="percent", min_value=0.0, max_value=1.0),
-                        "risk": st.column_config.TextColumn("Risk"),
-                        "main_reason": st.column_config.TextColumn("Main reason"),
-                    },
-                )
-                st.download_button("Download scored list", scored.to_csv(index=False).encode(),
-                                   "scored_customers.csv", "text/csv")
+                counts = scored["risk"].value_counts()
+                flagged = counts.get("High", 0) + counts.get("Medium", 0)
+                st.write("")
+                r1, r2, r3 = st.columns(3)
+                r1.metric("Customers scored", f"{len(scored):,}", border=True, height="stretch")
+                r2.metric("Flagged for retention", f"{flagged:,}", f"{flagged / len(scored):.0%} of the list",
+                          delta_color="off", delta_arrow="off", border=True, height="stretch",
+                          help="Medium and High risk: at or above the flag line.")
+                r3.metric("High risk", f"{counts.get('High', 0):,}", border=True, height="stretch",
+                          help="Churn chance of 50% or more.")
 
-# ── tab 3: model quality ────────────────────────────────────────────────────
+                show = st.segmented_control("Show", ["All", "High", "Medium", "Low"], default="All", required=True)
+                view = scored if show == "All" else scored[scored["risk"] == show]
+                styled = view.style.map(
+                    lambda v: f"color:{RISK[v]['color']};background-color:{RISK[v]['bg']};font-weight:600"
+                    if v in RISK else "", subset=["risk"])
+                st.dataframe(styled, hide_index=True, width="stretch", height=430, column_config={
+                    "churn_probability": st.column_config.ProgressColumn(
+                        "Churn chance", format="percent", min_value=0.0, max_value=1.0),
+                    "risk": st.column_config.TextColumn("Risk"),
+                    "main_reason": st.column_config.TextColumn("Main reason", help="The detail that raises the risk most."),
+                })
+                st.download_button("Download the scored list", scored.to_csv(index=False).encode(),
+                                   "scored_customers.csv", "text/csv", icon=":material/download:", type="primary")
+
+# ── tab 3: model quality ───────────────────────────────────────────────────────
 with tab3:
-    st.subheader("How good is the model?")
-    st.markdown(
-        f"All numbers below come from **{S['test_rows']:,} customers the model never saw** while it was being "
-        "built. They were held back and used once, at the very end.")
+    st.markdown(f"All numbers below come from **{S['test_rows']:,} customers the model never saw** while it was "
+                "being built. They were held back and used once, at the very end.")
     q1, q2, q3, q4 = st.columns(4)
-    q1.metric("Leavers caught (recall)", f"{T['recall']:.0%}")
-    q2.metric("Flags that are right (precision)", f"{T['precision']:.0%}")
-    q3.metric("ROC-AUC", f"{T['roc_auc']:.3f}")
-    q4.metric("Accuracy", f"{T['accuracy']:.0%}")
-    st.markdown(
-        f"- The flag threshold is **{S['threshold']:.0%}**, chosen so the model catches about "
-        f"**{S['target_recall']:.0%} of customers who leave**. The cost is false alarms: about half of flagged "
-        f"customers would have stayed. That is a good trade when a retention offer is cheap compared with "
-        f"losing a customer.\n"
-        f"- Probabilities are realistic: when the model says 30%, about 30% of those customers really leave "
-        f"(see the calibration chart).\n"
-        f"- Accuracy is not the goal here. A model that flags nobody would also be about "
-        f"{1 - S['churn_rate']:.0%} accurate, yet catch zero leavers. Recall and precision matter more.")
+    q1.metric("Leavers caught (recall)", f"{T['recall']:.0%}", border=True,
+              help="Of the customers who really left, the share the model flagged.")
+    q2.metric("Flags that are right (precision)", f"{T['precision']:.0%}", border=True,
+              help="Of the flagged customers, the share who really left.")
+    q3.metric("ROC-AUC", f"{T['roc_auc']:.3f}", border=True,
+              help="Ranking quality across all thresholds. 0.5 is guessing, 1.0 is perfect.")
+    q4.metric("Accuracy", f"{T['accuracy']:.0%}", border=True, help="Share of all customers classified correctly.")
+    st.write("")
 
-    g1, g2 = st.columns(2)
-    for col, name, cap in [
-        (g1, "02_confusion_matrix.png", "What happens to the test customers at the chosen threshold."),
-        (g2, "04_calibration.png", "Predicted chance vs. what really happened."),
-        (g1, "03_roc_pr_curves.png", "Ranking quality across all thresholds."),
-        (g2, "05_top_drivers.png", "Which factors the model relies on most."),
-    ]:
-        path = os.path.join(PLOTS, name)
-        if os.path.exists(path):
-            col.image(path, caption=cap, width="stretch")
+    notes = [
+        ("The flag line is a business choice",
+         f"At {S['threshold']:.0%} the model catches about {S['target_recall']:.0%} of leavers. About half of "
+         "flags are false alarms, a fair trade when an offer costs far less than a lost customer."),
+        ("The percentages are realistic",
+         "When the model says 30%, about 30% of those customers really leave. The calibration chart shows this."),
+        ("Accuracy is not the goal",
+         f"Flagging nobody would also be about {1 - S['churn_rate']:.0%} accurate, yet catch zero leavers. "
+         "Leavers caught and flags that are right matter more."),
+    ]
+    st.markdown("<div class='steps'>" + "".join(f"<div class='note'><b>{t}</b><span>{d}</span></div>"
+                                                for t, d in notes) + "</div>", unsafe_allow_html=True)
 
-    with st.expander("How it was built"):
+    charts = [
+        ("02_confusion_matrix.png", "What happened to the test customers", "Each box counts customers at the flag line."),
+        ("04_calibration.png", "Predicted chance vs reality", "Dots near the dashed line mean realistic percentages."),
+        ("03_roc_pr_curves.png", "Ranking quality", "Higher and further left is better."),
+        ("05_top_drivers.png", "What the model relies on most", "How much worse it gets if a detail is scrambled."),
+    ]
+    for row in (charts[:2], charts[2:]):
+        cols = st.columns(2)
+        for col, (name, title, cap) in zip(cols, row):
+            with col.container(border=True, key=f"card_{name[:2]}"):
+                st.markdown(f"##### {title}")
+                st.caption(cap)
+                st.image(os.path.join(PLOT_DIR, name), width="stretch")
+
+    with st.expander("How it was built", icon=":material/construction:"):
         cv = ", ".join(f"{k} {v:.3f}" for k, v in S["cv_auc"].items())
         st.markdown(
-            "1. **Cleaning:** removed 11 brand-new customers with no billing history; dropped the ID column.\n"
-            "2. **Features:** tenure, contract, services, billing and household details. Monthly and total "
-            "charges were left out: the bill is set by the services chosen, so they added no accuracy and made "
+            "1. **Cleaning:** removed 11 brand-new customers with no billing history and the ID column.\n"
+            "2. **Inputs:** tenure, contract, services, billing and household details. Monthly and total charges "
+            "were left out: the bill is set by the services chosen, so they added no accuracy and made the "
             "explanations contradict each other.\n"
-            "3. **Fair comparison:** each model is one pipeline (scaling, encoding, model) tuned with 5-fold "
+            "3. **Fair comparison:** each model is one pipeline (scaling, encoding, model), tuned with 5-fold "
             f"cross-validation on the training data only. Cross-validated ROC-AUC: {cv}.\n"
-            f"4. **Chosen model:** {S['model_name']}. No synthetic oversampling, so probabilities match the real "
+            f"4. **Chosen model:** {S['model_name']}. No synthetic oversampling, so the percentages match the real "
             f"{S['churn_rate']:.0%} churn rate.\n"
-            "5. **Threshold** picked from out-of-fold predictions, then the model was tested once on the held-out "
-            "set.")
-        st.markdown("**Limits:** this is a public sample from one telecom company at one point in time. "
-                    "Before real use it should be retrained on the company's own, recent data.")
+            "5. **Flag line** picked from out-of-fold predictions, then the model was tested once on the held-out set.")
+    with st.expander("Words used in this app", icon=":material/menu_book:"):
+        st.markdown(
+            "- **Churn:** a customer cancelling their service.\n"
+            "- **Churn chance:** the model's estimate that this customer will cancel.\n"
+            f"- **Flag line:** the churn chance ({S['threshold']:.0%}) at which a customer is flagged for retention.\n"
+            "- **Recall (leavers caught):** of those who left, how many were flagged.\n"
+            "- **Precision (flags that are right):** of those flagged, how many really left.\n"
+            "- **ROC-AUC:** how well the model ranks leavers above stayers (0.5 = guessing, 1.0 = perfect).\n"
+            "- **Percentage points:** the change in churn chance, e.g. 20% to 30% is +10 points.")
+    with st.expander("Limits", icon=":material/info:"):
+        st.markdown(
+            "- A public sample from one telecom company at one point in time. Retrain on the company's own recent "
+            "data before real use.\n"
+            "- About half of flagged customers would have stayed anyway. Set the flag line from the real cost of an "
+            "offer versus a lost customer.\n"
+            "- The explanations show what the model relies on, not proven causes.")
 
 st.divider()
-st.caption(f"Built with Python, pandas, scikit-learn, Altair and Streamlit · "
-           f"Data: IBM Telco Customer Churn · [Code on GitHub]({REPO_URL})")
+st.caption(f"Built with Python, pandas, scikit-learn, Altair and Streamlit · Data: IBM Telco Customer Churn · "
+           f"[Code on GitHub]({REPO_URL})")
