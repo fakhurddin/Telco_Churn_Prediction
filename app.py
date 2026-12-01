@@ -99,7 +99,23 @@ st.markdown(f"""
   .note {{ border-radius: 16px; padding: .9rem 1rem; height: 100%; background: #FFFFFF; border: 1px solid #E2E8F0; }}
   .note b {{ display: block; margin-bottom: .25rem; }}
   .note span {{ color: {MUTED}; font-size: .9rem; line-height: 1.45; }}
+  /* tabs: a large, clearly clickable pill switcher */
+  [data-testid="stTabs"] [role="tablist"] {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem;
+      padding: .35rem; margin-bottom: 1.4rem; background: #E9EFF6; border: 1px solid #E2E8F0; border-radius: 999px; }}
+  [data-testid="stTab"] {{ justify-content: center; height: auto; min-height: 48px; padding: .6rem 1rem; border-radius: 999px;
+      color: #334155; cursor: pointer; transition: background .2s ease, color .2s ease, box-shadow .2s ease; }}
+  [data-testid="stTab"] p {{ font-size: 1rem; font-weight: 600; text-align: center; }}
+  [data-testid="stTab"] p span {{ margin-right: .35rem; font-size: 1.25em; vertical-align: -0.2em !important; }}
+  [data-testid="stTab"]:hover {{ background: rgba(255,255,255,.65); color: #0F172A; }}
+  [data-testid="stTab"][data-selected="true"] {{ background: #FFFFFF; color: {BLUE};
+      box-shadow: 0 1px 2px rgba(15,23,42,.06), 0 4px 14px rgba(15,23,42,.10); }}
+  [data-testid="stTab"][data-focus-visible="true"] {{ outline: 2px solid {BLUE}; outline-offset: 2px; }}
+  [data-testid="stTabs"] .react-aria-SelectionIndicator {{ display: none; }}
   @media (max-width: 700px) {{
+    [data-testid="stTabs"] [role="tablist"] {{ border-radius: 22px; gap: .25rem; padding: .3rem; }}
+    [data-testid="stTab"] {{ border-radius: 18px; padding: .5rem .35rem; min-height: 56px; }}
+    [data-testid="stTab"] p {{ font-size: .86rem; line-height: 1.25; }}
+    [data-testid="stTab"] p span {{ display: block !important; margin: 0 auto .15rem; }}
     .steps {{ grid-template-columns: 1fr; }}
     .big {{ font-size: 2.8rem; }}
     .block-container {{ padding: 1.4rem 1rem 2.5rem; }}
